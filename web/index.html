@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Stoa Fleet Planner</title>
+<meta name="description" content="Unofficial calculator for sizing a disaggregated RL post-training fleet: many Mac rollout workers feeding one GPU trainer." />
+<style>
+  :root {
+    --bg: #f7f7f5;
+    --panel: #ffffff;
+    --ink: #1a1a18;
+    --ink-dim: #5f5f58;
+    --ink-faint: #8a8a80;
+    --line: #e2e2dc;
+    --accent: #2f6f4f;
+    --accent-soft: #e4efe8;
+    --warn: #8a5a1a;
+    --warn-soft: #fbf0dd;
+    --fresh: #2f6f4f;
+    --reused: #c2a45a;
+    --idle: #a8443a;
+    --radius: 10px;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #16171a;
+      --panel: #1e2024;
+      --ink: #ececea;
+      --ink-dim: #a6a6a0;
+      --ink-faint: #76766f;
+      --line: #2e3137;
+      --accent: #6fbf92;
+      --accent-soft: #223029;
+      --warn: #e0b36a;
+      --warn-soft: #302819;
+      --fresh: #6fbf92;
+      --reused: #d9bd73;
+      --idle: #e07d72;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #16171a; --panel: #1e2024; --ink: #ececea; --ink-dim: #a6a6a0;
+    --ink-faint: #76766f; --line: #2e3137; --accent: #6fbf92; --accent-soft: #223029;
+    --warn: #e0b36a; --warn-soft: #302819; --fresh: #6fbf92; --reused: #d9bd73;
+    --idle: #e07d72;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 28px 16px 72px; }
+
+  header h1 { font-size: 26px; margin: 0 0 4px; letter-spacing: -0.01em; }
+  header p.sub { margin: 0 0 14px; color: var(--ink-dim); max-width: 60ch; }
+  .banner {
+    background: var(--warn-soft); border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent);
+    color: var(--warn); border-radius: var(--radius); padding: 10px 13px; font-size: 13.5px;
+    margin: 0 0 22px;
+  }
+  .banner strong { color: inherit; }
+
+  .cols { display: grid; grid-template-columns: 330px minmax(0, 1fr); gap: 20px; align-items: start; }
+  @media (max-width: 860px) { .cols { grid-template-columns: 1fr; } }
+
+  .panel {
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: var(--radius); padding: 16px;
+  }
+  .panel + .panel { margin-top: 16px; }
+  .panel h2 {
+    font-size: 12px; text-transform: uppercase; letter-spacing: 0.07em;
+    color: var(--ink-faint); margin: 0 0 12px; font-weight: 600;
+  }
+
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+  button {
+    font: inherit; font-size: 13px; padding: 7px 12px; border-radius: 7px;
+    border: 1px solid var(--line); background: var(--panel); color: var(--ink);
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+
+  fieldset { border: 0; padding: 0; margin: 0 0 18px; }
+  fieldset legend {
+    font-size: 12px; text-transform: uppercase; letter-spacing: 0.07em;
+    color: var(--ink-faint); font-weight: 600; padding: 0; margin-bottom: 10px;
+  }
+  .ctl { margin-bottom: 13px; }
+  .ctl .row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .ctl label { font-size: 13px; color: var(--ink-dim); }
+  .ctl .val { font-family: var(--mono); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .ctl input[type=range] { width: 100%; margin: 5px 0 0; accent-color: var(--accent); }
+  .ctl .note { font-size: 11.5px; color: var(--ink-faint); margin-top: 2px; }
+  .pub {
+    display: inline-block; font-size: 9.5px; letter-spacing: 0.06em; text-transform: uppercase;
+    padding: 1px 5px; border-radius: 4px; background: var(--accent-soft); color: var(--accent);
+    vertical-align: 1px; margin-left: 5px; font-weight: 700;
+  }
+  .asm {
+    display: inline-block; font-size: 9.5px; letter-spacing: 0.06em; text-transform: uppercase;
+    padding: 1px 5px; border-radius: 4px; background: var(--warn-soft); color: var(--warn);
+    vertical-align: 1px; margin-left: 5px; font-weight: 700;
+  }
+
+  .estlabel {
+    font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; font-weight: 700;
+    color: var(--warn); background: var(--warn-soft); padding: 2px 7px; border-radius: 5px;
+    white-space: nowrap;
+  }
+  .panelhead { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
+  .panelhead h2 { margin: 0; }
+
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+  .kpi { background: var(--panel); padding: 12px 13px; }
+  .kpi .k { font-size: 11.5px; color: var(--ink-faint); margin-bottom: 3px; }
+  .kpi .v { font-family: var(--mono); font-size: 20px; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+  .kpi .ci { font-family: var(--mono); font-size: 11px; color: var(--ink-faint); font-variant-numeric: tabular-nums; }
+  .kpi.flag .v { color: var(--idle); }
+
+  .charts { display: grid; gap: 16px; margin-top: 16px; }
+  .chart h3 { font-size: 14px; margin: 0 0 2px; font-weight: 600; }
+  .chart p.cap { font-size: 12.5px; color: var(--ink-faint); margin: 0 0 10px; }
+  canvas { width: 100%; height: auto; display: block; }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--ink-dim); margin-top: 8px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+
+  .verdict { font-size: 13.5px; color: var(--ink-dim); margin-top: 12px; padding: 11px 13px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+  .verdict b { color: var(--ink); }
+
+  footer { margin-top: 36px; padding-top: 20px; border-top: 1px solid var(--line); font-size: 13px; color: var(--ink-dim); }
+  footer h2 { font-size: 13px; color: var(--ink); margin: 18px 0 6px; }
+  footer ul { margin: 6px 0; padding-left: 20px; }
+  footer li { margin-bottom: 4px; }
+  a { color: var(--accent); }
+  .busy { opacity: 0.45; transition: opacity 0.12s; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>Stoa Fleet Planner</h1>
+  <p class="sub">Size and tune a disaggregated RL post-training fleet: many Apple-silicon rollout
+  workers streaming whole GRPO groups to object storage, one GPU trainer consuming a batch per step
+  under a staleness cap and a reuse cap.</p>
+  <div class="banner">
+    <strong>Unofficial.</strong> Not affiliated with, produced by, or endorsed by Pluralis Research.
+    This is an independent model of the mechanics described in their
+    <a href="https://pluralis.ai/blog/rl-post-training-on-macs/">RL post-training on Macs</a> post and
+    the <a href="https://github.com/PluralisResearch/stoa">stoa</a> repository. Every output is a
+    simulation, not a measurement. One published number — the 111-group eligible pool — the model does
+    <em>not</em> reproduce; see the limitations at the bottom.
+  </div>
+</header>
+
+<div class="cols">
+
+  <!-- ------------------------------------------------ controls -->
+  <div>
+    <div class="panel">
+      <div class="actions">
+        <button id="preset" class="primary">Published Stoa run</button>
+        <button id="calibrated">Calibrated fit</button>
+        <button id="reset">Defaults</button>
+      </div>
+      <div id="controls"></div>
+    </div>
+    <div class="panel">
+      <h2>Precision</h2>
+      <div class="ctl">
+        <div class="row"><label for="runs">Monte Carlo runs</label><span class="val" id="runs-v">10</span></div>
+        <input type="range" id="runs" min="1" max="40" step="1" value="10" />
+        <div class="note">More runs tighten the confidence band and slow the page down.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ------------------------------------------------ results -->
+  <div>
+    <div class="panel">
+      <div class="panelhead">
+        <h2>Outputs at these settings</h2>
+        <span class="estlabel">Estimated, not measured</span>
+      </div>
+      <div class="kpis" id="kpis"></div>
+      <div class="verdict" id="verdict"></div>
+    </div>
+
+    <div class="charts">
+      <div class="panel chart">
+        <div class="panelhead">
+          <h2 style="flex:1">Batch mix against fleet size</h2>
+          <span class="estlabel">Estimated</span>
+        </div>
+        <p class="cap">What share of each 32-group batch is a group the trainer has never seen.
+        Fewer Macs means the trainer refills the shortfall by reusing groups it already trained on.</p>
+        <canvas id="c-mix" width="900" height="300"></canvas>
+        <div class="legend">
+          <span><i style="background:var(--fresh)"></i>fresh</span>
+          <span><i style="background:var(--reused)"></i>reused</span>
+          <span><i style="background:var(--ink-faint)"></i>your fleet size</span>
+        </div>
+      </div>
+
+      <div class="panel chart">
+        <div class="panelhead">
+          <h2 style="flex:1">Where the waste goes</h2>
+          <span class="estlabel">Estimated</span>
+        </div>
+        <p class="cap">Below the knee the GPU waits for rollouts. Above it the Macs generate groups
+        that get discarded before they are ever trained on. The useful fleet size is the knee.</p>
+        <canvas id="c-util" width="900" height="300"></canvas>
+        <div class="legend">
+          <span><i style="background:var(--accent)"></i>trainer utilization</span>
+          <span><i style="background:var(--idle)"></i>groups never trained on</span>
+          <span><i style="background:var(--reused)"></i>discarded as too stale</span>
+        </div>
+      </div>
+
+      <div class="panel chart">
+        <div class="panelhead">
+          <h2 style="flex:1">One run, step by step</h2>
+          <span class="estlabel">Estimated</span>
+        </div>
+        <p class="cap">A single seeded run at your settings. The sawtooth is the publish cycle:
+        a new weight version resets what counts as stale.</p>
+        <canvas id="c-trace" width="900" height="300"></canvas>
+        <div class="legend">
+          <span><i style="background:var(--fresh)"></i>fresh groups in batch</span>
+          <span><i style="background:var(--ink-faint)"></i>eligible pool (dashed, own scale)</span>
+          <span><i style="background:var(--idle)"></i>trainer wait</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<footer>
+  <p><strong>What this is.</strong> A fleet-shape calculator. It models rollout supply against trainer
+  demand under the published staleness and reuse caps, and reports batch mix, discard rates, trainer
+  idle time and cost. The trainer-side rules follow
+  <a href="https://github.com/PluralisResearch/stoa/blob/main/trainer/replay_buffer.py"><code>trainer/replay_buffer.py</code></a>:
+  a group is eligible while <code>current_v − behavior_v ≤ s_max</code> and it has not used up its
+  passes; batches are all-or-nothing; fresh-unused groups are taken first, newest first, and reuse
+  only fills the shortfall.</p>
+
+  <p><strong>What this is not.</strong> It contains no RL mathematics. It says nothing about whether a
+  configuration <em>learns</em> — no reward, no GRPO advantages, no DPPO gate, no importance ratios, no
+  pass@k. A setting that looks efficient here can still train badly. It is also not a reproduction of
+  the published run: no part of Stoa was executed to produce these numbers.</p>
+
+  <h2>Known limitations</h2>
+  <ul>
+    <li><strong>The eligible-pool readout is too high.</strong> The published run reported a median
+    eligible pool of 111 groups at a 51% fresh share. No setting of this model's two unknown rate
+    parameters reproduces both at once — the closest is about 159 groups, roughly 43% high. Treat the
+    pool number as an upper bound. The reasoning is in <code>CALIBRATION.md</code>.</li>
+    <li><strong>Mean staleness runs low</strong> (about 1.3 versions against the post's "near 2"),
+    though the post does not say which statistic that figure is.</li>
+    <li>Per-Mac throughput for the published fleet is <em>fitted</em>, not measured: the sources give
+    14 Macs and one M4 Pro sweep time, but not how many of the 14 were in each hardware tier.</li>
+    <li>Mixed hardware is modelled only as an average. Rollout upload time, R2 request costs, link
+    contention and the replay buffer's assembly latch are not modelled at all.</li>
+  </ul>
+
+  <h2>Sources</h2>
+  <ul>
+    <li><a href="https://pluralis.ai/blog/rl-post-training-on-macs/">pluralis.ai — RL post-training on Macs</a></li>
+    <li><a href="https://github.com/PluralisResearch/stoa">github.com/PluralisResearch/stoa</a></li>
+  </ul>
+
+  <h2>This tool</h2>
+  <ul>
+    <li><a href="https://github.com/KaunteyAcharya/fleet-planner">Source code</a> — the Python core, the
+    tests and this page's model</li>
+    <li><a href="https://github.com/KaunteyAcharya/fleet-planner/blob/main/SPEC.md">SPEC.md</a> — every
+    published number with its source link, and every assumption with why it had to be one</li>
+    <li><a href="https://github.com/KaunteyAcharya/fleet-planner/blob/main/CALIBRATION.md">CALIBRATION.md</a>
+    — what the model reproduces, and the two numbers it does not</li>
+  </ul>
+  <p>Inputs badged <span class="pub">published</span> are numbers the sources state. Inputs badged
+  <span class="asm">assumed</span> are not stated anywhere and are guesses you should change.
+  <code>SPEC.md</code> lists every one with its justification.</p>
+
+  <p>No backend, no analytics, no cookies, no network requests. Everything runs in this page.
+  MIT licensed.</p>
+</footer>
+
+</div>
+<script type="module" src="./app.js"></script>
+</body>
+</html>
